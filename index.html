@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Speech Recognition AI</title>
+<style>
+body { 
+    font-family: Arial, sans-serif; 
+    background: linear-gradient(135deg, #667eea, #764ba2); 
+    color: white; 
+    text-align: center; 
+    padding: 50px; 
+}
+.container { 
+    background: rgba(255,255,255,0.1); 
+    padding: 30px; 
+    border-radius: 20px; 
+    width: 450px; 
+    margin: auto; 
+}
+button { 
+    margin: 10px; 
+    padding: 10px 15px; 
+    border: none; 
+    border-radius: 10px; 
+    background: #ff7eb3; 
+    color: white; 
+    cursor: pointer; 
+}
+#result { 
+    margin-top: 20px; 
+    text-align: left;
+}
+.result-card {
+    background: white;
+    color: black;
+    padding: 12px;
+    border-radius: 10px;
+    margin-bottom: 12px;
+}
+.audio-card {
+    margin-bottom: 10px;
+}
+audio { 
+    margin-top: 10px; 
+    width: 100%;
+    outline: none;
+}
+</style>
+</head>
+<body>
+<div class="container">
+    <h2>🎤 Speech to Text AI</h2>
+    <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <label>Audio Source Language:</label><br>
+        <select id="sourceLang">
+            <option value="auto">Auto Detect</option>
+            <option value="en">English</option>
+            <option value="ta">Tamil</option>
+            <option value="hi">Hindi</option>
+        </select>
+      </div>
+      <div>
+        <label>Translate To:</label><br>
+        <select id="targetLang">
+            <option value="en">English</option>
+            <option value="ta">Tamil</option>
+            <option value="hi">Hindi</option>
+        </select>
+      </div>
+    </div>
+    <br>
+    <input type="file" id="audioFile">
+    <button onclick="uploadAudio()">Upload Audio</button>
+    <button onclick="translateAudio()">Translate</button>
+    <hr>
+    <button onclick="startRecording()">🎙 Start Recording</button>
+    <button onclick="stopRecording()">⏹ Stop & Convert</button>
+    <h3>Output:</h3>
+    <div id="result">
+        Original audio and converted text will appear here...
+    </div>
+</div>
+
+<script>
+let mediaRecorder;
+let audioChunks = [];
+let audioUrl = "";
+let lastRecordedBlob = null; // store for translation after recording
+
+// Start recording
+async function startRecording() {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+        mediaRecorder.start();
+        document.getElementById("result").innerText = "Recording started...";
+    } catch (err) {
+        alert("Microphone access denied or unavailable: " + err);
+    }
+}
+
+// Stop recording and send to backend
+async function stopRecording() {
+    if (!mediaRecorder) return;
+    mediaRecorder.stop();
+    mediaRecorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunks, { type: "audio/wav" });
+        lastRecordedBlob = audioBlob;
+        audioUrl = URL.createObjectURL(audioBlob); // For playback
+        const formData = new FormData();
+        formData.append("audio", audioBlob, "recording.wav");
+        formData.append("sourceLang", document.getElementById("sourceLang").value);
+        formData.append("targetLang", document.getElementById("targetLang").value);
+
+        try {
+            const response = await fetch("http://127.0.0.1:5000/transcribe", {
+                method: "POST",
+                body: formData
+            });
+            const data = await response.json();
+            displayResult(data);
+        } catch (err) {
+            document.getElementById("result").innerText = "Error: " + err;
+        }
+    };
+}
+
+// Upload existing file
+async function uploadAudio() {
+    const fileInput = document.getElementById("audioFile");
+    const file = fileInput.files[0];
+    if (!file) {
+        alert("Select a file first");
+        return;
+    }
+    audioUrl = URL.createObjectURL(file); // For playback
+    const formData = new FormData();
+    formData.append("audio", file);
+    formData.append("sourceLang", document.getElementById("sourceLang").value);
+    formData.append("targetLang", document.getElementById("targetLang").value);
+
+    try {
+        const response = await fetch("http://127.0.0.1:5000/transcribe", {
+            method: "POST",
+            body: formData
+        });
+        const data = await response.json();
+        displayResult(data);
+    } catch (err) {
+        document.getElementById("result").innerText = "Error: " + err;
+    }
+}
+
+async function translateAudio() {
+    if (lastRecordedBlob) {
+        // Translate the most recently recorded audio blob
+        audioUrl = URL.createObjectURL(lastRecordedBlob);
+        const formData = new FormData();
+        formData.append("audio", lastRecordedBlob, "recording.wav");
+        formData.append("sourceLang", document.getElementById("sourceLang").value);
+        formData.append("targetLang", document.getElementById("targetLang").value);
+        try {
+            const response = await fetch("http://127.0.0.1:5000/transcribe", {
+                method: "POST",
+                body: formData
+            });
+            const data = await response.json();
+            displayResult(data);
+            return;
+        } catch (err) {
+            document.getElementById("result").innerText = "Error: " + err;
+            return;
+        }
+    }
+    // Fallback to upload process when no recent record exists
+    await uploadAudio();
+}
+
+// Display results
+function displayResult(data) {
+    if (data.error) {
+        document.getElementById("result").innerHTML = "Error: " + data.error;
+    } else {
+        document.getElementById("result").innerHTML =
+            `<div class="audio-card"><strong>Original Audio:</strong><br>` +
+            `<audio controls src="${audioUrl}"></audio></div>` +
+            `<div class="result-card"><strong>Selected Source Language:</strong> ${data.selected_source_language}<br>` +
+            `<strong>Selected Target Language:</strong> ${data.selected_target_language}<br>` +
+            `<strong>Detected Language:</strong> ${data.detected_language || 'unknown'}</div>` +
+            `<div class="result-card"><strong>Original Text:</strong><br>${data.original_text}</div>` +
+            `<div class="result-card"><strong>Translated Text:</strong><br>${data.translated_text}</div>` +
+            `<div class="result-card"><strong>WER:</strong> ${data.wer}</div>`;
+    }
+}
+</script>
+</body>
+</html>
